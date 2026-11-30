@@ -14,6 +14,7 @@
 */
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using NUnit.Framework;
@@ -40,6 +41,12 @@ namespace QuantConnect.Tests.Brokerages.Kraken
 
         private static readonly FieldInfo _rateLimiterField = typeof(KrakenBrokerage)
             .GetField("_rateLimiter", BindingFlags.NonPublic | BindingFlags.Instance);
+
+        private static readonly FieldInfo _symbolRateLimitsField = typeof(KrakenBrokerageRateLimits)
+            .GetField("_transactionRateLimitsPerSymbol", BindingFlags.NonPublic | BindingFlags.Instance);
+
+        private static readonly PropertyInfo _webSocketProperty = typeof(BaseWebsocketsBrokerage)
+            .GetProperty("WebSocket", BindingFlags.NonPublic | BindingFlags.Instance);
 
         private static readonly OrderProperties _dayProperties = new() { TimeInForce = TimeInForce.Day };
 
@@ -115,16 +122,41 @@ namespace QuantConnect.Tests.Brokerages.Kraken
             // yesterday's day order, as when the rate limit wait runs past midnight
             var order = new LimitOrder(_btcusd, 1m, 30000m, DateTime.UtcNow.AddDays(-1), properties: _dayProperties);
             using var rateLimiter = new KrakenBrokerageRateLimits("Starter");
+            var socket = new RecordingWebSocket();
+            var brokerage = CreatePlacingBrokerage(rateLimiter, socket);
+            var messages = new List<BrokerageMessageEvent>();
+            brokerage.Message += (_, message) => messages.Add(message);
+
+            Assert.IsFalse(brokerage.PlaceOrder(order));
+            Assert.That(messages, Has.Exactly(1).Matches<BrokerageMessageEvent>(m => m.Code == "DayOrderExpired"));
+            Assert.IsEmpty(socket.Sent);
+            Assert.IsEmpty(brokerage.CachedOrderIDs);
+            Assert.IsEmpty((IDictionary)_symbolRateLimitsField.GetValue(rateLimiter), "the unsent order used a transaction");
+        }
+
+        [Test]
+        public void DayOrderWithTimeLeftIsSent()
+        {
+            Assume.That(DateTime.UtcNow.Date.AddDays(1) - DateTime.UtcNow, Is.GreaterThan(TimeSpan.FromMinutes(1)));
+            var order = new LimitOrder(_btcusd, 1m, 30000m, DateTime.UtcNow, properties: _dayProperties);
+            using var rateLimiter = new KrakenBrokerageRateLimits("Starter");
+            var socket = new RecordingWebSocket();
+            var brokerage = CreatePlacingBrokerage(rateLimiter, socket);
+
+            Assert.IsTrue(brokerage.PlaceOrder(order));
+            Assert.AreEqual(1, socket.Sent.Count);
+            Assert.That(socket.Sent[0], Does.Contain("\"timeinforce\":\"GTD\""));
+            Assert.AreEqual(1, brokerage.CachedOrderIDs.Count);
+        }
+
+        private static KrakenBrokerage CreatePlacingBrokerage(KrakenBrokerageRateLimits rateLimiter, IWebSocket socket)
+        {
             var brokerage = new KrakenBrokerage { CachedOrderIDs = new() };
             _securityProviderField.SetValue(brokerage, new SecurityProvider());
             _orderProviderField.SetValue(brokerage, new OrderProvider());
             _rateLimiterField.SetValue(brokerage, rateLimiter);
-            var messages = new List<BrokerageMessageEvent>();
-            brokerage.Message += (_, message) => messages.Add(message);
-
-            // the brokerage has no socket, so an order that reached Kraken would throw here
-            Assert.IsFalse(brokerage.PlaceOrder(order));
-            Assert.That(messages, Has.Exactly(1).Matches<BrokerageMessageEvent>(m => m.Code == "DayOrderExpired"));
+            _webSocketProperty.SetValue(brokerage, socket);
+            return brokerage;
         }
 
         private static IDictionary<string, object> CreateKrakenOrder(Order order)
@@ -132,6 +164,20 @@ namespace QuantConnect.Tests.Brokerages.Kraken
             var brokerage = new KrakenBrokerage();
             _securityProviderField.SetValue(brokerage, new SecurityProvider());
             return (IDictionary<string, object>)_createKrakenOrder.Invoke(brokerage, new object[] { order, 1 });
+        }
+
+        private class RecordingWebSocket : IWebSocket
+        {
+            public List<string> Sent { get; } = new();
+            public bool IsOpen => true;
+            public event EventHandler<WebSocketMessage> Message;
+            public event EventHandler<WebSocketError> Error;
+            public event EventHandler Open;
+            public event EventHandler<WebSocketCloseData> Closed;
+            public void Initialize(string url, string sessionToken = null) { }
+            public void Send(string data) => Sent.Add(data);
+            public void Connect() { }
+            public void Close() { }
         }
     }
 }

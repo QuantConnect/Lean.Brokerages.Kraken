@@ -63,7 +63,7 @@ namespace QuantConnect.Brokerages.Kraken
 
         private readonly RateGate _webSocketRateLimiter = new(25, TimeSpan.FromSeconds(2));
 
-        // Kraken's minimum relative GTD expiry
+        // margin for the send lock and network delay before Kraken sees a day order: a Kraken rejection stops the algorithm
         private static readonly TimeSpan _minimumDayOrderLifetime = TimeSpan.FromSeconds(5);
 
         private readonly ConcurrentDictionary<int, decimal> _fills = new();
@@ -378,8 +378,6 @@ namespace QuantConnect.Brokerages.Kraken
             int requestId = GenerateRequestId();
             var parameters = CreateKrakenOrder(order, requestId);
 
-            CachedOrderIDs[requestId] = order;
-
             var json = JsonConvert.SerializeObject(parameters);
             if (Log.DebuggingEnabled)
             {
@@ -397,6 +395,12 @@ namespace QuantConnect.Brokerages.Kraken
                 return false;
             }
 
+            // checked before the rate limit wait too, so an already expired day order doesn't use a transaction
+            if (IsDayOrderExpiring(order))
+            {
+                return false;
+            }
+
             if (!_rateLimiter.AddOrderRateLimitWaitToProceed(order.Symbol))
             {
                 OnMessage(new BrokerageMessageEvent(BrokerageMessageType.Warning, "TransactionRateLimitExceeded",
@@ -404,17 +408,31 @@ namespace QuantConnect.Brokerages.Kraken
                 return false;
             }
 
-            // checked after the rate limit wait, which can pass midnight: Kraken would reject an expired or nearly expired day order
+            // the rate limit wait can pass midnight
+            if (IsDayOrderExpiring(order))
+            {
+                return false;
+            }
+
+            // registered only once the order is sent, since only Kraken's response removes it
+            CachedOrderIDs[requestId] = order;
+            WebSocket.Send(json);
+
+            return true;
+        }
+
+        /// <summary>
+        /// Whether a day order is too close to its midnight UTC expiry to send, raising a warning if so
+        /// </summary>
+        private bool IsDayOrderExpiring(Order order)
+        {
             if (GetDayOrderExpiry(order) is DateTime dayExpiry && dayExpiry - DateTime.UtcNow < _minimumDayOrderLifetime)
             {
                 OnMessage(new BrokerageMessageEvent(BrokerageMessageType.Warning, "DayOrderExpired",
                     $"Day order {order.Id} for {order.Symbol} expires at {dayExpiry:u}, in less than {_minimumDayOrderLifetime.TotalSeconds} seconds. Order was not placed."));
-                return false;
+                return true;
             }
-
-            WebSocket.Send(json);
-
-            return true;
+            return false;
         }
 
         /// <summary>
