@@ -17,6 +17,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using NUnit.Framework;
+using QuantConnect.Brokerages;
 using QuantConnect.Brokerages.Kraken;
 using QuantConnect.Orders;
 using QuantConnect.Tests.Brokerages;
@@ -33,6 +34,12 @@ namespace QuantConnect.Tests.Brokerages.Kraken
 
         private static readonly FieldInfo _securityProviderField = typeof(KrakenBrokerage)
             .GetField("_securityProvider", BindingFlags.NonPublic | BindingFlags.Instance);
+
+        private static readonly FieldInfo _orderProviderField = typeof(KrakenBrokerage)
+            .GetField("_orderProvider", BindingFlags.NonPublic | BindingFlags.Instance);
+
+        private static readonly FieldInfo _rateLimiterField = typeof(KrakenBrokerage)
+            .GetField("_rateLimiter", BindingFlags.NonPublic | BindingFlags.Instance);
 
         private static readonly OrderProperties _dayProperties = new() { TimeInForce = TimeInForce.Day };
 
@@ -100,6 +107,24 @@ namespace QuantConnect.Tests.Brokerages.Kraken
 
             Assert.AreEqual("GTD", parameters["timeinforce"]);
             Assert.AreEqual("1796472000", parameters["expiretm"]);
+        }
+
+        [Test]
+        public void DayOrderPastItsMidnightUtcIsNotSent()
+        {
+            // yesterday's day order, as when the rate limit wait runs past midnight
+            var order = new LimitOrder(_btcusd, 1m, 30000m, DateTime.UtcNow.AddDays(-1), properties: _dayProperties);
+            using var rateLimiter = new KrakenBrokerageRateLimits("Starter");
+            var brokerage = new KrakenBrokerage { CachedOrderIDs = new() };
+            _securityProviderField.SetValue(brokerage, new SecurityProvider());
+            _orderProviderField.SetValue(brokerage, new OrderProvider());
+            _rateLimiterField.SetValue(brokerage, rateLimiter);
+            var messages = new List<BrokerageMessageEvent>();
+            brokerage.Message += (_, message) => messages.Add(message);
+
+            // the brokerage has no socket, so an order that reached Kraken would throw here
+            Assert.IsFalse(brokerage.PlaceOrder(order));
+            Assert.That(messages, Has.Exactly(1).Matches<BrokerageMessageEvent>(m => m.Code == "DayOrderExpired"));
         }
 
         private static IDictionary<string, object> CreateKrakenOrder(Order order)

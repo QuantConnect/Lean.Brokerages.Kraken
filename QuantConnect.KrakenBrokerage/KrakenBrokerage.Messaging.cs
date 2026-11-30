@@ -446,15 +446,23 @@ namespace QuantConnect.Brokerages.Kraken
                 parameters.Add("timeinforce", "GTD");
                 parameters.Add("expiretm", Time.DateTimeToUnixTimeStamp(gtd.Expiry).ConvertInvariant<long>().ToStringInvariant());
             }
-            // market orders never rest on the book, so they keep Kraken's default time in force
-            else if (tif is DayTimeInForce && order is not MarketOrder)
+            else if (GetDayOrderExpiry(order) is DateTime dayExpiry)
             {
                 // Kraken defaults to GTC, so day orders expire at midnight UTC as LEAN's crypto day orders do
                 parameters.Add("timeinforce", "GTD");
-                parameters.Add("expiretm", Time.DateTimeToUnixTimeStamp(order.Time.Date.AddDays(1)).ConvertInvariant<long>().ToStringInvariant());
+                parameters.Add("expiretm", Time.DateTimeToUnixTimeStamp(dayExpiry).ConvertInvariant<long>().ToStringInvariant());
             }
 
             return parameters;
+        }
+
+        /// <summary>
+        /// Returns the midnight UTC after a resting day order's time, when it expires, or null for any other order
+        /// </summary>
+        private static DateTime? GetDayOrderExpiry(Order order)
+        {
+            // market orders never rest on the book, so they keep Kraken's default time in force
+            return order.TimeInForce is DayTimeInForce && order is not MarketOrder ? order.Time.Date.AddDays(1) : null;
         }
     }
 }

@@ -63,6 +63,9 @@ namespace QuantConnect.Brokerages.Kraken
 
         private readonly RateGate _webSocketRateLimiter = new(25, TimeSpan.FromSeconds(2));
 
+        // Kraken's minimum relative GTD expiry
+        private static readonly TimeSpan _minimumDayOrderLifetime = TimeSpan.FromSeconds(5);
+
         private readonly ConcurrentDictionary<int, decimal> _fills = new();
 
         private bool _loggedUnsupportedAssetForHistory;
@@ -398,6 +401,14 @@ namespace QuantConnect.Brokerages.Kraken
             {
                 OnMessage(new BrokerageMessageEvent(BrokerageMessageType.Warning, "TransactionRateLimitExceeded",
                     $"Transaction limit exceeded for symbol {order.Symbol}. Order was not placed."));
+                return false;
+            }
+
+            // checked after the rate limit wait, which can pass midnight: Kraken would reject an expired or nearly expired day order
+            if (GetDayOrderExpiry(order) is DateTime dayExpiry && dayExpiry - DateTime.UtcNow < _minimumDayOrderLifetime)
+            {
+                OnMessage(new BrokerageMessageEvent(BrokerageMessageType.Warning, "DayOrderExpired",
+                    $"Day order {order.Id} for {order.Symbol} expires at {dayExpiry:u}, in less than {_minimumDayOrderLifetime.TotalSeconds} seconds. Order was not placed."));
                 return false;
             }
 
