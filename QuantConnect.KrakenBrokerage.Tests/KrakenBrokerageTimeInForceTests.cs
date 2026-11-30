@@ -16,6 +16,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Reflection;
 using NUnit.Framework;
 using QuantConnect.Brokerages;
@@ -44,6 +45,12 @@ namespace QuantConnect.Tests.Brokerages.Kraken
 
         private static readonly FieldInfo _symbolRateLimitsField = typeof(KrakenBrokerageRateLimits)
             .GetField("_transactionRateLimitsPerSymbol", BindingFlags.NonPublic | BindingFlags.Instance);
+
+        private static readonly FieldInfo _utcNowField = typeof(KrakenBrokerage)
+            .GetField("_utcNow", BindingFlags.NonPublic | BindingFlags.Instance);
+
+        private static readonly FieldInfo _rateLimitCounterField = typeof(DecayingRateLimit)
+            .GetField("_counter", BindingFlags.NonPublic | BindingFlags.Instance);
 
         private static readonly PropertyInfo _webSocketProperty = typeof(BaseWebsocketsBrokerage)
             .GetProperty("WebSocket", BindingFlags.NonPublic | BindingFlags.Instance);
@@ -147,6 +154,31 @@ namespace QuantConnect.Tests.Brokerages.Kraken
             Assert.AreEqual(1, socket.Sent.Count);
             Assert.That(socket.Sent[0], Does.Contain("\"timeinforce\":\"GTD\""));
             Assert.AreEqual(1, brokerage.CachedOrderIDs.Count);
+        }
+
+        [Test]
+        public void DayOrderExpiringDuringRateLimitWaitIsNotSent()
+        {
+            // 7 seconds before midnight UTC, so the order passes the first check with 2 seconds to its cutoff
+            var start = new DateTime(2026, 11, 30, 23, 59, 53, DateTimeKind.Utc);
+            var clock = Stopwatch.StartNew();
+            var order = new LimitOrder(_btcusd, 1m, 30000m, start, properties: _dayProperties);
+            // a transaction frees up every 5 seconds, after the cutoff
+            using var rateLimiter = new KrakenBrokerageRateLimits("Starter", timerInterval: 5000);
+            while (rateLimiter.AddOrderRateLimitWaitToProceed(_btcusd, 0)) { }
+            var symbolRateLimit = ((IDictionary)_symbolRateLimitsField.GetValue(rateLimiter))[_btcusd];
+            var usedTransactions = _rateLimitCounterField.GetValue(symbolRateLimit);
+            var socket = new RecordingWebSocket();
+            var brokerage = CreatePlacingBrokerage(rateLimiter, socket);
+            _utcNowField.SetValue(brokerage, new Func<DateTime>(() => start + clock.Elapsed));
+            var messages = new List<BrokerageMessageEvent>();
+            brokerage.Message += (_, message) => messages.Add(message);
+
+            Assert.IsFalse(brokerage.PlaceOrder(order));
+            Assert.That(messages, Has.Exactly(1).Matches<BrokerageMessageEvent>(m => m.Code == "DayOrderExpired"));
+            Assert.IsEmpty(socket.Sent);
+            Assert.IsEmpty(brokerage.CachedOrderIDs);
+            Assert.AreEqual(usedTransactions, _rateLimitCounterField.GetValue(symbolRateLimit), "the unsent order used a transaction");
         }
 
         private static KrakenBrokerage CreatePlacingBrokerage(KrakenBrokerageRateLimits rateLimiter, IWebSocket socket)

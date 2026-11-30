@@ -63,8 +63,11 @@ namespace QuantConnect.Brokerages.Kraken
 
         private readonly RateGate _webSocketRateLimiter = new(25, TimeSpan.FromSeconds(2));
 
-        // margin for the send lock and network delay before Kraken sees a day order: a Kraken rejection stops the algorithm
+        // margin for network delay before Kraken sees a day order: a Kraken rejection stops the algorithm
         private static readonly TimeSpan _minimumDayOrderLifetime = TimeSpan.FromSeconds(5);
+
+        // the clock for day order expiry checks, replaced in tests
+        private Func<DateTime> _utcNow = () => DateTime.UtcNow;
 
         private readonly ConcurrentDictionary<int, decimal> _fills = new();
 
@@ -401,8 +404,16 @@ namespace QuantConnect.Brokerages.Kraken
                 return false;
             }
 
-            if (!_rateLimiter.AddOrderRateLimitWaitToProceed(order.Symbol))
+            // a day order waits for a transaction only until its cutoff, so one expiring in the wait doesn't use one
+            var rateLimitTimeout = GetDayOrderExpiry(order) is DateTime dayExpiry
+                ? (int)Math.Ceiling(Math.Max(0, (dayExpiry - _minimumDayOrderLifetime - _utcNow()).TotalMilliseconds))
+                : -1;
+            if (!_rateLimiter.AddOrderRateLimitWaitToProceed(order.Symbol, rateLimitTimeout))
             {
+                if (IsDayOrderExpiring(order))
+                {
+                    return false;
+                }
                 OnMessage(new BrokerageMessageEvent(BrokerageMessageType.Warning, "TransactionRateLimitExceeded",
                     $"Transaction limit exceeded for symbol {order.Symbol}. Order was not placed."));
                 return false;
@@ -426,10 +437,10 @@ namespace QuantConnect.Brokerages.Kraken
         /// </summary>
         private bool IsDayOrderExpiring(Order order)
         {
-            if (GetDayOrderExpiry(order) is DateTime dayExpiry && dayExpiry - DateTime.UtcNow < _minimumDayOrderLifetime)
+            if (GetDayOrderExpiry(order) is DateTime dayExpiry && dayExpiry - _utcNow() <= _minimumDayOrderLifetime)
             {
                 OnMessage(new BrokerageMessageEvent(BrokerageMessageType.Warning, "DayOrderExpired",
-                    $"Day order {order.Id} for {order.Symbol} expires at {dayExpiry:u}, in less than {_minimumDayOrderLifetime.TotalSeconds} seconds. Order was not placed."));
+                    $"Day order {order.Id} for {order.Symbol} expires at {dayExpiry:u}, in {_minimumDayOrderLifetime.TotalSeconds} seconds or less. Order was not placed."));
                 return true;
             }
             return false;
