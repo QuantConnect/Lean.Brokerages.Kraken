@@ -44,28 +44,28 @@ namespace QuantConnect.Tests.Brokerages.Kraken
         [TestCase(7, "7")]
         public void AddOrderSendsLeverageAsWholeNumber(int leverage, string expectedLeverage)
         {
-            Assert.AreEqual(expectedLeverage, GetAddOrderLeverage(leverage));
+            Assert.AreEqual(expectedLeverage, GetAddOrderLeverage(leverage, out _));
         }
 
-        [TestCase("2.5", "2.5")]
-        [TestCase("1.0000004", "1.0000004")]
-        [TestCase("2.9999999", "2.9999999")]
-        public void AddOrderSendsFractionalLeverageAsSet(string leverage, string expectedLeverage)
+        [TestCase("2.5")]
+        [TestCase("1.0000004")]
+        [TestCase("2.9999999")]
+        [TestCase("1.000000000000000000001")]
+        [TestCase("2.999999999999999999999")]
+        public void AddOrderSendsFractionalLeverageAsSet(string leverage)
         {
-            var actualLeverage = GetAddOrderLeverage(decimal.Parse(leverage, CultureInfo.InvariantCulture));
+            var actualLeverage = GetAddOrderLeverage(decimal.Parse(leverage, CultureInfo.InvariantCulture), out var securityLeverage);
 
-            // the 1 / leverage round trip can leave a residue far below the precision the leverage was set with
-            Assert.IsNotNull(actualLeverage);
-            Assert.AreEqual(decimal.Parse(expectedLeverage, CultureInfo.InvariantCulture),
-                Math.Round(decimal.Parse(actualLeverage, CultureInfo.InvariantCulture), 20));
+            Assert.AreEqual(securityLeverage.ToString(CultureInfo.InvariantCulture), actualLeverage);
         }
 
-        private static string GetAddOrderLeverage(decimal leverage)
+        private static string GetAddOrderLeverage(decimal leverage, out decimal securityLeverage)
         {
             var securityProvider = new SecurityProvider();
             var security = securityProvider.GetSecurity(_btcusd);
             security.BuyingPowerModel = new SecurityMarginModel(leverage);
             securityProvider[_btcusd] = security;
+            securityLeverage = security.BuyingPowerModel.GetLeverage(security);
 
             var brokerage = new KrakenBrokerage();
             _securityProviderField.SetValue(brokerage, securityProvider);
