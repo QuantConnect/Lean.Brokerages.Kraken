@@ -38,8 +38,8 @@ namespace QuantConnect.Tests.Brokerages.Kraken
 
         private static readonly DateTime _orderTime = new(2026, 11, 30, 13, 50, 7, DateTimeKind.Utc);
 
-        // 2026-12-01 00:00:00 UTC
-        private const long NextMidnightUtc = 1796083200;
+        // 2026-12-01 00:00:00 UTC, sent as a string as Kraken documents expiretm
+        private const string NextMidnightUtc = "1796083200";
 
         private static IEnumerable<TestCaseData> RestingDayOrders()
         {
@@ -99,7 +99,7 @@ namespace QuantConnect.Tests.Brokerages.Kraken
             var parameters = CreateKrakenOrder(order);
 
             Assert.AreEqual("GTD", parameters["timeinforce"]);
-            Assert.AreEqual(1796472000L, parameters["expiretm"]);
+            Assert.AreEqual("1796472000", parameters["expiretm"]);
         }
 
         private static IDictionary<string, object> CreateKrakenOrder(Order order)
