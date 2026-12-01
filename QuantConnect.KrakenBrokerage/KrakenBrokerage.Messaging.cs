@@ -425,6 +425,15 @@ namespace QuantConnect.Brokerages.Kraken
                 var security = _securityProvider.GetSecurity(order.Symbol);
 
                 var leverage = security.BuyingPowerModel.GetLeverage(security);
+
+                // GetLeverage() round-trips through 1 / leverage, so 3 comes back as 3.0000000000000000000000000003, which Kraken rejects.
+                // Drop only that exact residue: any other fractional leverage is sent as set
+                var wholeLeverage = Math.Round(leverage);
+                if (wholeLeverage > 0 && (leverage == wholeLeverage || leverage == 1m / (1m / wholeLeverage)))
+                {
+                    leverage = wholeLeverage;
+                }
+
                 if (leverage > 1)
                 {
                     parameters.Add("leverage", leverage.ToStringInvariant());
