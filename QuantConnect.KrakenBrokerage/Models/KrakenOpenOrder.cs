@@ -50,6 +50,15 @@ namespace QuantConnect.Brokerages.Kraken.Models
         public string Expiretm { get; set; }
 
         /// <summary>
+        /// Time in force of the order
+        /// gtc = good till canceled
+        /// gtd = good til date, ends at the expire time
+        /// ioc = immediate or cancel
+        /// fok = fill or kill
+        /// </summary>
+        public string Time_in_force { get; set; }
+
+        /// <summary>
         /// Order description info
         /// </summary>
         public KrakenOrderDescription Descr { get; set; }

@@ -172,6 +172,11 @@ namespace QuantConnect.Brokerages.Kraken
                     properties.NoMarketPriceProtection = true;
                 }
 
+                if (string.Equals(krakenOrder.Time_in_force, "gtd", StringComparison.OrdinalIgnoreCase))
+                {
+                    properties.TimeInForce = TimeInForce.GoodTilDate(Time.UnixTimeStampToDateTime(krakenOrder.Expiretm.ConvertInvariant<double>()));
+                }
+
                 switch (krakenOrder.Descr.OrderType.LazyToUpper())
                 {
                     case "MARKET":

@@ -444,7 +444,7 @@ namespace QuantConnect.Brokerages.Kraken
             else if (tif is GoodTilDateTimeInForce gtd)
             {
                 parameters.Add("timeinforce", "GTD");
-                parameters.Add("expiretm", gtd.Expiry.ToUnixTimeStampString());
+                parameters.Add("expiretm", ToUnixTimeStampString(gtd.Expiry));
             }
             else if (tif is DayTimeInForce)
             {
@@ -466,7 +466,17 @@ namespace QuantConnect.Brokerages.Kraken
             var endOfDay = Expiry.EndOfDay(utcNow);
             return endOfDay - utcNow < TimeSpan.FromSeconds(5)
                 ? "+5" // +n = expire n seconds from now
-                : endOfDay.ToUnixTimeStampString();
+                : ToUnixTimeStampString(endOfDay);
+        }
+
+        /// <summary>
+        /// Converts the date time to its unix time in whole seconds as a string, the form Kraken reads a time in
+        /// </summary>
+        /// <param name="time">The UTC time to convert</param>
+        /// <returns>The unix time stamp in seconds</returns>
+        private static string ToUnixTimeStampString(DateTime time)
+        {
+            return Time.DateTimeToUnixTimeStamp(time).ConvertInvariant<long>().ToStringInvariant();
         }
     }
 }

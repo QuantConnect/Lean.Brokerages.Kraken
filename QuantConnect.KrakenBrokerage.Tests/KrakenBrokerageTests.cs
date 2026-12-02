@@ -29,6 +29,7 @@ using QuantConnect.Lean.Engine.DataFeeds;
 using QuantConnect.Logging;
 using QuantConnect.Orders;
 using QuantConnect.Orders.Fees;
+using QuantConnect.Orders.TimeInForces;
 using QuantConnect.Securities;
 using QuantConnect.Securities.Crypto;
 using QuantConnect.Tests.Common.Securities;
@@ -237,6 +238,21 @@ namespace QuantConnect.Tests.Brokerages.Kraken
             {
                 Brokerage.Message -= onMessage;
             }
+        }
+
+        [Explicit("This test requires a configured and testable account")]
+        [Test]
+        public void GetOpenOrdersWhenLimitOrderIsDay()
+        {
+            var order = CreateLimitOrderFarBelowMarket(TimeInForce.Day);
+            PlaceOrderWaitForStatus(order, OrderStatus.Submitted);
+
+            var openOrder = Brokerage.GetOpenOrders().Single(x => x.BrokerId.Contains(order.BrokerId.Single()));
+
+            // Kraken holds a day order as good til date with the end of the UTC day as its expiry
+            var timeInForce = openOrder.TimeInForce as GoodTilDateTimeInForce;
+            Assert.IsNotNull(timeInForce);
+            Assert.AreEqual(Expiry.EndOfDay(DateTime.UtcNow), timeInForce.Expiry);
         }
 
         private LimitOrder CreateLimitOrderFarBelowMarket(TimeInForce timeInForce)
