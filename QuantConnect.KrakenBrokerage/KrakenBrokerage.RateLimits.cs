@@ -145,11 +145,10 @@ namespace QuantConnect.Brokerages.Kraken
         /// Kraken Add Order Rate limit check (per symbol)
         /// </summary>
         /// <param name="symbol">Brokerage symbol</param>
-        /// <param name="millisecondsTimeout">Number of milliseconds to wait, or -1 to wait indefinitely</param>
-        public bool AddOrderRateLimitWaitToProceed(Symbol symbol, int millisecondsTimeout = -1)
+        public bool AddOrderRateLimitWaitToProceed(Symbol symbol)
         {
             var rateLimit = GetOrCreateSymbolRateLimit(symbol);
-            return rateLimit.WaitToProceed(1, symbol.ToString(), millisecondsTimeout);
+            return rateLimit.WaitToProceed(1, symbol.ToString());
         }
 
         /// <summary>

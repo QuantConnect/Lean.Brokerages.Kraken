@@ -63,12 +63,6 @@ namespace QuantConnect.Brokerages.Kraken
 
         private readonly RateGate _webSocketRateLimiter = new(25, TimeSpan.FromSeconds(2));
 
-        // margin for network delay before Kraken sees a day order: a Kraken rejection stops the algorithm
-        private static readonly TimeSpan _minimumDayOrderLifetime = TimeSpan.FromSeconds(5);
-
-        // the clock for day order expiry checks, replaced in tests
-        private Func<DateTime> _utcNow = () => DateTime.UtcNow;
-
         private readonly ConcurrentDictionary<int, decimal> _fills = new();
 
         private bool _loggedUnsupportedAssetForHistory;
@@ -381,6 +375,8 @@ namespace QuantConnect.Brokerages.Kraken
             int requestId = GenerateRequestId();
             var parameters = CreateKrakenOrder(order, requestId);
 
+            CachedOrderIDs[requestId] = order;
+
             var json = JsonConvert.SerializeObject(parameters);
             if (Log.DebuggingEnabled)
             {
@@ -398,52 +394,16 @@ namespace QuantConnect.Brokerages.Kraken
                 return false;
             }
 
-            // checked before the rate limit wait too, so an already expired day order doesn't use a transaction
-            if (IsDayOrderExpiring(order))
+            if (!_rateLimiter.AddOrderRateLimitWaitToProceed(order.Symbol))
             {
-                return false;
-            }
-
-            // a day order waits for a transaction only until its cutoff, so one expiring in the wait doesn't use one
-            var rateLimitTimeout = GetDayOrderExpiry(order) is DateTime dayExpiry
-                ? (int)Math.Ceiling(Math.Max(0, (dayExpiry - _minimumDayOrderLifetime - _utcNow()).TotalMilliseconds))
-                : -1;
-            if (!_rateLimiter.AddOrderRateLimitWaitToProceed(order.Symbol, rateLimitTimeout))
-            {
-                if (IsDayOrderExpiring(order))
-                {
-                    return false;
-                }
                 OnMessage(new BrokerageMessageEvent(BrokerageMessageType.Warning, "TransactionRateLimitExceeded",
                     $"Transaction limit exceeded for symbol {order.Symbol}. Order was not placed."));
                 return false;
             }
 
-            // the rate limit wait can pass midnight
-            if (IsDayOrderExpiring(order))
-            {
-                return false;
-            }
-
-            // registered only once the order is sent, since only Kraken's response removes it
-            CachedOrderIDs[requestId] = order;
             WebSocket.Send(json);
 
             return true;
-        }
-
-        /// <summary>
-        /// Whether a day order is too close to its midnight UTC expiry to send, raising a warning if so
-        /// </summary>
-        private bool IsDayOrderExpiring(Order order)
-        {
-            if (GetDayOrderExpiry(order) is DateTime dayExpiry && dayExpiry - _utcNow() <= _minimumDayOrderLifetime)
-            {
-                OnMessage(new BrokerageMessageEvent(BrokerageMessageType.Warning, "DayOrderExpired",
-                    $"Day order {order.Id} for {order.Symbol} expires at {dayExpiry:u}, in {_minimumDayOrderLifetime.TotalSeconds} seconds or less. Order was not placed."));
-                return true;
-            }
-            return false;
         }
 
         /// <summary>

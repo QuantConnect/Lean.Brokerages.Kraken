@@ -444,25 +444,29 @@ namespace QuantConnect.Brokerages.Kraken
             else if (tif is GoodTilDateTimeInForce gtd)
             {
                 parameters.Add("timeinforce", "GTD");
-                parameters.Add("expiretm", Time.DateTimeToUnixTimeStamp(gtd.Expiry).ConvertInvariant<long>().ToStringInvariant());
+                parameters.Add("expiretm", gtd.Expiry.ToUnixTimeStampString());
             }
-            else if (GetDayOrderExpiry(order) is DateTime dayExpiry)
+            else if (tif is DayTimeInForce)
             {
                 // Kraken defaults to GTC, so day orders expire at midnight UTC as LEAN's crypto day orders do
                 parameters.Add("timeinforce", "GTD");
-                parameters.Add("expiretm", Time.DateTimeToUnixTimeStamp(dayExpiry).ConvertInvariant<long>().ToStringInvariant());
+                parameters.Add("expiretm", GetDayOrderExpireTime());
             }
 
             return parameters;
         }
 
         /// <summary>
-        /// Returns the midnight UTC after a resting day order's time, when it expires, or null for any other order
+        /// Gets the Kraken expire time of a day order: the unix time of the end of the UTC day, or 5 seconds from now when less than that is left
         /// </summary>
-        private static DateTime? GetDayOrderExpiry(Order order)
+        /// <returns>The value of the 'expiretm' parameter</returns>
+        private static string GetDayOrderExpireTime()
         {
-            // market orders never rest on the book, so they keep Kraken's default time in force
-            return order.TimeInForce is DayTimeInForce && order is not MarketOrder ? order.Time.Date.AddDays(1) : null;
+            var utcNow = DateTime.UtcNow;
+            var endOfDay = Expiry.EndOfDay(utcNow);
+            return endOfDay - utcNow < TimeSpan.FromSeconds(5)
+                ? "+5" // +n = expire n seconds from now
+                : endOfDay.ToUnixTimeStampString();
         }
     }
 }
