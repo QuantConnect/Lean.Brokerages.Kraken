@@ -453,10 +453,39 @@ namespace QuantConnect.Brokerages.Kraken
             else if (tif is GoodTilDateTimeInForce gtd)
             {
                 parameters.Add("timeinforce", "GTD");
-                parameters.Add("expiretm", Time.DateTimeToUnixTimeStamp(gtd.Expiry).ConvertInvariant<long>());
+                parameters.Add("expiretm", ToUnixTimeStampString(gtd.Expiry));
+            }
+            else if (tif is DayTimeInForce)
+            {
+                // Kraken defaults to GTC, so day orders expire at midnight UTC as LEAN's crypto day orders do
+                parameters.Add("timeinforce", "GTD");
+                parameters.Add("expiretm", GetDayOrderExpireTime());
             }
 
             return parameters;
+        }
+
+        /// <summary>
+        /// Gets the Kraken expire time of a day order: the unix time of the end of the UTC day, or 10 seconds from now when less than that is left
+        /// </summary>
+        /// <returns>The value of the 'expiretm' parameter</returns>
+        private static string GetDayOrderExpireTime()
+        {
+            var utcNow = DateTime.UtcNow;
+            var endOfDay = Expiry.EndOfDay(utcNow);
+            return endOfDay - utcNow < TimeSpan.FromSeconds(10)
+                ? "+10" // +n = expire n seconds from now
+                : ToUnixTimeStampString(endOfDay);
+        }
+
+        /// <summary>
+        /// Converts the date time to its unix time in whole seconds as a string, the form Kraken reads a time in
+        /// </summary>
+        /// <param name="time">The UTC time to convert</param>
+        /// <returns>The unix time stamp in seconds</returns>
+        private static string ToUnixTimeStampString(DateTime time)
+        {
+            return Time.DateTimeToUnixTimeStamp(time).ConvertInvariant<long>().ToStringInvariant();
         }
     }
 }

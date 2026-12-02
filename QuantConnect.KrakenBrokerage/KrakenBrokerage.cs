@@ -16,6 +16,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -170,6 +171,11 @@ namespace QuantConnect.Brokerages.Kraken
                 if (krakenOrder.Oflags.Contains("nompp"))
                 {
                     properties.NoMarketPriceProtection = true;
+                }
+
+                if (Parse.TryParse(krakenOrder.Expiretm, NumberStyles.Float, out double expireTime) && expireTime > 0)
+                {
+                    properties.TimeInForce = TimeInForce.GoodTilDate(Time.UnixTimeStampToDateTime(expireTime));
                 }
 
                 switch (krakenOrder.Descr.OrderType.LazyToUpper())
@@ -372,17 +378,6 @@ namespace QuantConnect.Brokerages.Kraken
         /// <returns>Order placed or not</returns>
         public override bool PlaceOrder(Order order)
         {
-            int requestId = GenerateRequestId();
-            var parameters = CreateKrakenOrder(order, requestId);
-
-            CachedOrderIDs[requestId] = order;
-
-            var json = JsonConvert.SerializeObject(parameters);
-            if (Log.DebuggingEnabled)
-            {
-                Log.Trace($"{nameof(KrakenBrokerage)}.{nameof(PlaceOrder)}.JSON: {json}");
-            }
-
             var symbolOpenOrders = _orderProvider.GetOpenOrderTickets(ticket =>
                 ticket.Symbol.Equals(order.Symbol) && ticket is
                     { Status: OrderStatus.Submitted or OrderStatus.PartiallyFilled });
@@ -399,6 +394,17 @@ namespace QuantConnect.Brokerages.Kraken
                 OnMessage(new BrokerageMessageEvent(BrokerageMessageType.Warning, "TransactionRateLimitExceeded",
                     $"Transaction limit exceeded for symbol {order.Symbol}. Order was not placed."));
                 return false;
+            }
+
+            int requestId = GenerateRequestId();
+            var parameters = CreateKrakenOrder(order, requestId);
+
+            CachedOrderIDs[requestId] = order;
+
+            var json = JsonConvert.SerializeObject(parameters);
+            if (Log.DebuggingEnabled)
+            {
+                Log.Trace($"{nameof(KrakenBrokerage)}.{nameof(PlaceOrder)}.JSON: {json}");
             }
 
             WebSocket.Send(json);

@@ -29,6 +29,7 @@ using QuantConnect.Lean.Engine.DataFeeds;
 using QuantConnect.Logging;
 using QuantConnect.Orders;
 using QuantConnect.Orders.Fees;
+using QuantConnect.Orders.TimeInForces;
 using QuantConnect.Securities;
 using QuantConnect.Securities.Crypto;
 using QuantConnect.Tests.Common.Securities;
@@ -181,6 +182,86 @@ namespace QuantConnect.Tests.Brokerages.Kraken
         public override void LongFromShort(OrderTestParameters parameters)
         {
             base.LongFromShort(parameters);
+        }
+
+        [Explicit("This test requires a configured and testable account")]
+        [Test]
+        public void PlaceOrderWhenExpireTimeIsNear()
+        {
+            var order = CreateLimitOrderFarBelowMarket(TimeInForce.GoodTilDate(DateTime.UtcNow.AddSeconds(15)));
+
+            // Kraken closes the order itself when the expiry comes
+            PlaceOrderWaitForStatus(order, OrderStatus.Canceled);
+        }
+
+        [Explicit("This test requires a configured and testable account")]
+        [Test]
+        public void PlaceOrderWhenMarketOrderIsDay()
+        {
+            var symbol = Symbol.Create("BTCUSDT", SecurityType.Crypto, Market.Kraken);
+            var properties = new OrderProperties { TimeInForce = TimeInForce.Day };
+            // twice the Lean minimum, Kraken's own minimum for this pair is higher
+            var quantity = GetDefaultQuantity() * 2;
+
+            // a market order is sent with the day expiry too and fills at once
+            PlaceOrderWaitForStatus(new MarketOrder(symbol, quantity, DateTime.UtcNow, properties: properties));
+
+            // sells back what the first order bought
+            PlaceOrderWaitForStatus(new MarketOrder(symbol, -quantity, DateTime.UtcNow, properties: properties));
+        }
+
+        [Explicit("This test requires a configured and testable account")]
+        [Test]
+        public void PlaceOrderWhenExpireTimeIsPast()
+        {
+            var order = CreateLimitOrderFarBelowMarket(TimeInForce.GoodTilDate(DateTime.UtcNow.AddMinutes(-1)));
+            var errorMessage = string.Empty;
+            using var errorEvent = new ManualResetEvent(false);
+            EventHandler<BrokerageMessageEvent> onMessage = (_, message) =>
+            {
+                if (message.Type == BrokerageMessageType.Error)
+                {
+                    errorMessage = message.Message;
+                    errorEvent.Set();
+                }
+            };
+            Brokerage.Message += onMessage;
+            try
+            {
+                // Kraken rejects the order, so it never gets the Submitted status
+                Assert.Throws<AssertionException>(() => PlaceOrderWaitForStatus(order, OrderStatus.Submitted, secondsTimeout: 5));
+
+                Assert.IsTrue(errorEvent.WaitOne(TimeSpan.FromSeconds(5)), "Kraken did not reject the order");
+                Assert.That(errorMessage, Does.Contain("EGeneral:Invalid arguments:expiretm"));
+            }
+            finally
+            {
+                Brokerage.Message -= onMessage;
+            }
+        }
+
+        [Explicit("This test requires a configured and testable account")]
+        [Test]
+        public void GetOpenOrdersWhenLimitOrderIsDay()
+        {
+            var order = CreateLimitOrderFarBelowMarket(TimeInForce.Day);
+            PlaceOrderWaitForStatus(order, OrderStatus.Submitted);
+
+            var openOrder = Brokerage.GetOpenOrders().Single(x => x.BrokerId.Contains(order.BrokerId.Single()));
+
+            // Kraken holds a day order as good til date with the end of the UTC day as its expiry
+            var timeInForce = openOrder.TimeInForce as GoodTilDateTimeInForce;
+            Assert.IsNotNull(timeInForce);
+            Assert.AreEqual(Expiry.EndOfDay(DateTime.UtcNow), timeInForce.Expiry);
+        }
+
+        private LimitOrder CreateLimitOrderFarBelowMarket(TimeInForce timeInForce)
+        {
+            // far below the ask, so the order can not fill and reserves little cash
+            var limitPrice = Math.Round(GetAskPrice(Symbol) / 8);
+            // twice the Lean minimum, Kraken's own minimum for this pair is higher
+            var quantity = GetDefaultQuantity() * 2;
+            return new LimitOrder(Symbol, quantity, limitPrice, DateTime.UtcNow, properties: new OrderProperties { TimeInForce = timeInForce });
         }
 
         [Test, Description("In Kraken AccountHoldings would always return 0 as long as leverage 1")]
