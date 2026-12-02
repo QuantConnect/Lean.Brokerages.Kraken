@@ -372,17 +372,6 @@ namespace QuantConnect.Brokerages.Kraken
         /// <returns>Order placed or not</returns>
         public override bool PlaceOrder(Order order)
         {
-            int requestId = GenerateRequestId();
-            var parameters = CreateKrakenOrder(order, requestId);
-
-            CachedOrderIDs[requestId] = order;
-
-            var json = JsonConvert.SerializeObject(parameters);
-            if (Log.DebuggingEnabled)
-            {
-                Log.Trace($"{nameof(KrakenBrokerage)}.{nameof(PlaceOrder)}.JSON: {json}");
-            }
-
             var symbolOpenOrders = _orderProvider.GetOpenOrderTickets(ticket =>
                 ticket.Symbol.Equals(order.Symbol) && ticket is
                     { Status: OrderStatus.Submitted or OrderStatus.PartiallyFilled });
@@ -399,6 +388,17 @@ namespace QuantConnect.Brokerages.Kraken
                 OnMessage(new BrokerageMessageEvent(BrokerageMessageType.Warning, "TransactionRateLimitExceeded",
                     $"Transaction limit exceeded for symbol {order.Symbol}. Order was not placed."));
                 return false;
+            }
+
+            int requestId = GenerateRequestId();
+            var parameters = CreateKrakenOrder(order, requestId);
+
+            CachedOrderIDs[requestId] = order;
+
+            var json = JsonConvert.SerializeObject(parameters);
+            if (Log.DebuggingEnabled)
+            {
+                Log.Trace($"{nameof(KrakenBrokerage)}.{nameof(PlaceOrder)}.JSON: {json}");
             }
 
             WebSocket.Send(json);
