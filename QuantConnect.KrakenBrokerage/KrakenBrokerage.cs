@@ -16,6 +16,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -172,9 +173,9 @@ namespace QuantConnect.Brokerages.Kraken
                     properties.NoMarketPriceProtection = true;
                 }
 
-                if (string.Equals(krakenOrder.Time_in_force, "gtd", StringComparison.OrdinalIgnoreCase))
+                if (Parse.TryParse(krakenOrder.Expiretm, NumberStyles.Float, out double expireTime) && expireTime > 0)
                 {
-                    properties.TimeInForce = TimeInForce.GoodTilDate(Time.UnixTimeStampToDateTime(krakenOrder.Expiretm.ConvertInvariant<double>()));
+                    properties.TimeInForce = TimeInForce.GoodTilDate(Time.UnixTimeStampToDateTime(expireTime));
                 }
 
                 switch (krakenOrder.Descr.OrderType.LazyToUpper())
