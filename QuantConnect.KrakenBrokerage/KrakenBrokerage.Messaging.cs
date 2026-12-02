@@ -457,15 +457,15 @@ namespace QuantConnect.Brokerages.Kraken
         }
 
         /// <summary>
-        /// Gets the Kraken expire time of a day order: the unix time of the end of the UTC day, or 5 seconds from now when less than that is left
+        /// Gets the Kraken expire time of a day order: the unix time of the end of the UTC day, or 10 seconds from now when less than that is left
         /// </summary>
         /// <returns>The value of the 'expiretm' parameter</returns>
         private static string GetDayOrderExpireTime()
         {
             var utcNow = DateTime.UtcNow;
             var endOfDay = Expiry.EndOfDay(utcNow);
-            return endOfDay - utcNow < TimeSpan.FromSeconds(5)
-                ? "+5" // +n = expire n seconds from now
+            return endOfDay - utcNow < TimeSpan.FromSeconds(10)
+                ? "+10" // +n = expire n seconds from now
                 : ToUnixTimeStampString(endOfDay);
         }
 
